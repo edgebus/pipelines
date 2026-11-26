@@ -209,8 +209,10 @@ def step_factory__map_ci_variables(stage_configuration, *, use_container):
     "commands": [
       "THIS__COMMIT__BRANCH=$$(echo \"$${DRONE_COMMIT_BRANCH}\" | cut -d# -f2)",
       "echo \"THIS__COMMIT__BRANCH=$${THIS__COMMIT__BRANCH}\" | tee -a .envvars",
-      "echo \"THIS__COMMIT__REF=$${DRONE_COMMIT_SHA}\" | tee -a .envvars",
-      "echo \"THIS__COMMIT__REF_SHORT=$$(echo $${DRONE_COMMIT_SHA} | head -c 8)\" | tee -a .envvars",
+      "THIS__COMMIT__REF=$${DRONE_COMMIT_SHA}",
+      "echo \"THIS__COMMIT__REF=$${THIS__COMMIT__REF}\" | tee -a .envvars",
+      "THIS__COMMIT__REF_SHORT=$$(echo $${THIS__COMMIT__REF} | head -c 8)",
+      "echo \"THIS__COMMIT__REF_SHORT=$${THIS__COMMIT__REF_SHORT}\" | tee -a .envvars",
       "THIS__COMMIT__TAG=\"$${DRONE_TAG}\"",
       "echo \"THIS__COMMIT__TAG=$${THIS__COMMIT__TAG}\" | tee -a .envvars",
       "echo \"THIS__PIPELINE__ID=$${DRONE_BUILD_NUMBER}\" | tee -a .envvars",
@@ -709,23 +711,34 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       """
     ]
   })
+  # default to "org+repo": <ORG>-<REPO>-sandbox-<branch/issue>
+  docker_swarm_stack_name_resolver='THIS_DOCKER_SWARM_STACK_NAME="$${DRONE_REPO_NAMESPACE}-$${DRONE_REPO_NAME}-sandbox-$${THIS_ISSUE_ID_SHORT}"'
+  if "stack_name_strategy" in stage_cfg:
+    stack_name_strategy = stage_cfg["stack_name_strategy"]
+    if stack_name_strategy == "org":
+      docker_swarm_stack_name_resolver='THIS_DOCKER_SWARM_STACK_NAME="$${DRONE_REPO_NAMESPACE}-sandbox-$${THIS_ISSUE_ID_SHORT}"'
+    elif stack_name_strategy == "repo":
+      docker_swarm_stack_name_resolver='THIS_DOCKER_SWARM_STACK_NAME="$${DRONE_REPO_NAME}-sandbox-$${THIS_ISSUE_ID_SHORT}"'
+    elif stack_name_strategy.startswith("custom:"):
+      stack_name = stack_name_strategy[len("custom:"):]
+      docker_swarm_stack_name_resolver='THIS_DOCKER_SWARM_STACK_NAME="' + stack_name + '-sandbox-$${THIS_ISSUE_ID_SHORT}"'
+    elif stack_name_strategy == "org+repo":
+      pass
+    else:
+      docker_swarm_stack_name_resolver='echo "Unsupported \\\\"stack_name_strategy\\\\" value \\\\"' + stack_name_strategy + '\\\\" " >&2 && exit 42'
+  else:
+    docker_swarm_stack_name_resolver='echo "No \\\\"stack_name_strategy\\\\" value defined." >&2 && echo \'' + str(stage_cfg) + '\'  && exit 42'
   steps.append({
     "name": "define_deploy_variables",
     "commands":[
       "source ./.envvars",
       "set -euo pipefail",
-      """
-      THIS_ISSUE_ID=$$(echo "$${THIS__COMMIT__BRANCH}" | cut -d- -f-2)
-      echo "THIS_ISSUE_ID=$${THIS_ISSUE_ID}" | tee -a .envvars
-      """,
-      """
-      THIS_ISSUE_ID_SHORT=$$(echo "$${THIS_ISSUE_ID}" | tr "[:upper:]" "[:lower:]")
-      echo "THIS_ISSUE_ID_SHORT=\"$${THIS_ISSUE_ID_SHORT}\"" | tee -a .envvars
-      """,
-      """
-      THIS_DOCKER_SWARM_STACK_NAME="$${DRONE_REPO_NAMESPACE}-$${DRONE_REPO_NAME}-sandbox-$${THIS_ISSUE_ID_SHORT}"
-      echo "THIS_DOCKER_SWARM_STACK_NAME=\\\\"$${THIS_DOCKER_SWARM_STACK_NAME}\\\\"" | tee -a .envvars
-      """,
+      '''THIS_ISSUE_ID=$$(echo "$${THIS__COMMIT__BRANCH}" | cut -d- -f-2)''',
+      '''echo "THIS_ISSUE_ID=$${THIS_ISSUE_ID}" | tee -a .envvars''',
+      '''THIS_ISSUE_ID_SHORT=$$(echo "$${THIS_ISSUE_ID}" | tr "[:upper:]" "[:lower:]")''',
+      '''echo "THIS_ISSUE_ID_SHORT=\"$${THIS_ISSUE_ID_SHORT}\"" | tee -a .envvars''',
+      docker_swarm_stack_name_resolver,
+      '''echo "THIS_DOCKER_SWARM_STACK_NAME=\\\\"$${THIS_DOCKER_SWARM_STACK_NAME}\\\\"" | tee -a .envvars''',
     ]
   })
   # steps.append({
@@ -752,6 +765,11 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       "docker image rm --no-prune \"$${THIS_DOCKER_REGISTRY_PATH}:$${THIS__IMAGE_TAG__VERSION}.$${THIS__COMMIT__REF}\"",
     ]
   })
+  # (Default: false) Prune services that are no longer referenced
+  prune_arg=''
+  if "prune" in stage_cfg and stage_cfg["prune"] == True:
+    prune_arg = '--prune'
+
   steps.append({
     "name": "deploy",
     "commands":[
@@ -771,10 +789,10 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       """
         case "$${DOCKER_VERSION_MAJOR}" in
           24|25|26|27)
-            docker stack deploy --compose-file docker/stack/sandbox-stack.yaml                --prune --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
+            docker stack deploy --compose-file docker/stack/sandbox-stack.yaml                """ + prune_arg + """ --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
             ;;
           28)
-            docker stack deploy --compose-file docker/stack/sandbox-stack.yaml --detach=false --prune --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
+            docker stack deploy --compose-file docker/stack/sandbox-stack.yaml --detach=false """ + prune_arg + """ --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
             ;;
           *)
             echo "Unsupported Docker version: $${DOCKER_VERSION_MAJOR}. Expected 24 or higher." >&2

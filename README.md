@@ -32,9 +32,6 @@ See [CLI Reference](https://docs.drone.io/cli/install/)
    data:
    stages:
      - kind: build.docker.npm
-       run:
-         - build
-         - test
      - kind: build.docker-host.image
      - kind: deploy.github-pages
    ```
@@ -189,6 +186,35 @@ data:
       # Enable registry authentication by set name of secret for auth token
       #
       #registry-secret: CARGO_REGISTRY_TOKEN
+```
+
+### deploy.docker-swarm.sandbox
+
+```yaml
+kind: template
+load: edgebus-ops.star
+data:
+  stages:
+    - kind: build.docker-host.image
+      name: "Build Image"
+      ...
+    - kind: deploy.docker-swarm.sandbox
+      name: "Deploy Sandbox"
+      #
+      # Optional dependency to image build job
+      #
+      #build_image_stage: "Build Image"
+      #
+      # Docker Stack name resolve strategy
+      #
+      #stack_name_strategy: "org+repo"                  # <ORG>-<REPO>-sandbox-<branch/issue> (default)
+      #stack_name_strategy: "org"                       # <ORG>-sandbox-<branch/issue>
+      #stack_name_strategy: "repo"                      # <REPO>-sandbox-<branch/issue>
+      #stack_name_strategy: "custom:my-docker-stack"    # my-docker-stack-sandbox-<branch/issue>
+      #
+      # (Default: false) Prune services that are no longer referenced (see '--prune' argument for 'docker stack deploy')
+      #
+      prune: true
 ```
 
 ## Drone Restrictions
