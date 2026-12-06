@@ -172,25 +172,29 @@ def step_factory__setup_docker_registry(stage_cfg, repo_ctx, build_ctx):
     if "username" in stage_auth:
       if type(stage_auth["username"]) == "string":
         environment["DOCKER_USERNAME"] = stage_auth["username"]
+        commands.append("if [ -z \"$${DOCKER_USERNAME}\" ]; then echo 'Docker user name is empty. Cannot continue. Check your \"auth.username\" in your pipeline. Alternatively use \"auth.username.from_secret\" or remove at all to use author login.'; exit 1;  fi")
       else:
         environment["DOCKER_USERNAME"] = {
           "from_secret": stage_auth["username"]["from_secret"]
         }
+        commands.append("if [ -z \"$${DOCKER_USERNAME}\" ]; then echo 'Docker user name is empty. Cannot continue. Check your \"auth.username.from_secret\" in your pipeline. Alternatively use \"auth.username\" or remove at all to use author login.'; exit 1;  fi")
     else:
       environment["DOCKER_USERNAME"] = build_ctx.author_login
+      commands.append("if [ -z \"$${DOCKER_USERNAME}\" ]; then echo 'Docker user name is empty. Cannot continue. Unable to resolve it from author login. Alternatively use \"auth.username\" or \"auth.username.from_secret\" form.'; exit 1;  fi")
     if "token" in stage_auth:
       if type(stage_auth["token"]) == "string":
         environment["DOCKER_TOKEN"] = stage_auth["token"]
+        commands.append("if [ -z \"$${DOCKER_TOKEN}\" ]; then echo 'Docker token is empty. Cannot continue. Check your \"auth.token\" in your pipeline. Alternatively use \"auth.token.from_secret\" or remove at all to use DOCKER_REGISTRY_PUSH_TOKEN secret.'; exit 2;  fi")
       else:
         environment["DOCKER_TOKEN"] = {
           "from_secret": stage_auth["token"]["from_secret"]
         }
+        commands.append("if [ -z \"$${DOCKER_TOKEN}\" ]; then echo 'Docker token is empty. Cannot continue. Check your \"auth.token.from_secret\" in your pipeline. Alternatively use \"auth.token\" or remove at all to use DOCKER_REGISTRY_PUSH_TOKEN secret.'; exit 2;  fi")
     else:
       environment["DOCKER_TOKEN"] = {
         "from_secret": "DOCKER_REGISTRY_PUSH_TOKEN"
       }
-    commands.append("if [ -z \"$${DOCKER_USERNAME}\" ]; then echo 'Docker user name is empty. Cannot continue. Define \"auth.username.from_secret\" in your pipeline or define default secret DOCKER_REGISTRY_PUSH_USERNAME.'; exit 1;  fi")
-    commands.append("if [ -z \"$${DOCKER_TOKEN}\" ]; then echo 'Docker token is empty. Cannot continue. Define \"auth.token.from_secret\" in your pipeline or define default secret DOCKER_REGISTRY_PUSH_TOKEN.'; exit 2;  fi")
+      commands.append("if [ -z \"$${DOCKER_TOKEN}\" ]; then echo 'Docker token is empty. Cannot continue. Unable to resolve it from DOCKER_REGISTRY_PUSH_TOKEN secret. Alternatively use \"auth.token\" or \"auth.token.from_secret\" form.'; exit 2;  fi")
     commands.append("set -euo pipefail")
     commands.append("source ./.envvars")
     commands.append("echo \"DOCKER_USERNAME: $${THIS_DOCKER_REGISTRY_HOSTNAME}\"")
@@ -791,7 +795,7 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
           24|25|26|27)
             docker stack deploy --compose-file docker/stack/sandbox-stack.yaml                """ + prune_arg + """ --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
             ;;
-          28)
+          28|29)
             docker stack deploy --compose-file docker/stack/sandbox-stack.yaml --detach=false """ + prune_arg + """ --resolve-image always --with-registry-auth "$${THIS_DOCKER_SWARM_STACK_NAME}"
             ;;
           *)
