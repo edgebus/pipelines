@@ -255,6 +255,7 @@ def step_factory__map_ci_variables(stage_configuration, *, use_container):
       "echo \"THIS_IS_RELEASE_CANDIDATE=$${THIS_IS_RELEASE_CANDIDATE}\"                    | tee -a .envvars",
       "echo \"THIS__VERSION_MAJOR=$${THIS__VERSION_MAJOR}\"                          | tee -a .envvars",
       "echo \"THIS__VERSION_MAJOR_MINOR=$${THIS__VERSION_MAJOR_MINOR}\"              | tee -a .envvars",
+      # Цей суфікс має сенс лише для компільованих пакетів (не прийнятно для cargo)
       "echo \"THIS__VERSION_APPENDER=$${THIS__VERSION_APPENDER}\"                            | tee -a .envvars",
     ]
   }
@@ -311,6 +312,7 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
       registry_name = registry_item["name"]
       registry_secret_ref = registry_item["secret-ref"]
       if (not is_none(registry_name) and (not is_none(registry_secret_ref))):
+        # TODO: схоже тут баг, у всіх репо буде одне ім'я CARGO_REGISTRY_TOKEN зі значенням із останнього репо
         secret_env_name = "CARGO_REGISTRIES_%s_TOKEN" % registry_name.upper()
         setup_cargo_registry_step["commands"].append('echo "export %s=\\\\"$${CARGO_REGISTRY_TOKEN}\\\\"" | tee -a .envvars' % secret_env_name)
         setup_cargo_registry_step["environment"] = {
@@ -321,7 +323,7 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
   steps.append(setup_cargo_registry_step)
 
 
-  # steps.append(step_factory__map_ci_variables(stage_configuration, use_container=True))
+  steps.append(step_factory__map_ci_variables(stage_configuration, use_container=True))
 
   if (not is_none(workspace_package)):
     steps.append({
@@ -329,9 +331,10 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
       "image": "io.ghcr.mirror.anurin.name/tomwright/dasel:3.11.2-alpine",
       "environment": {},
       "commands": [
+        "source ./.envvars",
         "set -euo pipefail",
-        "VERSION=$$(cat Cargo.toml | dasel --in toml --out yaml 'workspace.package.version')",
-        'echo "VERSION=\\\\"$${VERSION}-%s.$${CI_COMMIT_SHA}\\\\"" | tee -a .envvars' % branch,
+        "PACKAGE_VERSION=$$(cat Cargo.toml | dasel --in toml --out yaml 'workspace.package.version')",
+        'echo "PACKAGE_VERSION=\\\\"$${PACKAGE_VERSION}-%s.$${THIS__COMMIT__REF}\\\\"" | tee -a .envvars' % branch,
       ]
     })
   else:
@@ -340,9 +343,10 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
       "image": "io.ghcr.mirror.anurin.name/tomwright/dasel:3.11.2-alpine",
       "environment": {},
       "commands": [
+        "source ./.envvars",
         "set -euo pipefail",
-        "VERSION=$$(cat Cargo.toml | dasel --in toml --out yaml 'package.version')",
-        'echo "VERSION=\\\\"$${VERSION}-%s.$${CI_COMMIT_SHA}\\\\"" | tee -a .envvars' % branch,
+        "PACKAGE_VERSION=$$(cat Cargo.toml | dasel --in toml --out yaml 'package.version')",
+        'echo "PACKAGE_VERSION=\\\\"$${PACKAGE_VERSION}-%s.$${THIS__COMMIT__REF}\\\\"" | tee -a .envvars' % branch,
       ]
     })
 
@@ -352,19 +356,6 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
         if check_depend_on_state["name"] == workspace_package_dep:
           depends_on.append(workspace_package_dep)
           break
-  #     steps.append({
-  #       "name": "patch dep %s version" % workspace_package_dep,
-  #       "image": "io.docker.registry-1.mirror.anurin.name/library/rust:1.97.1-alpine3.24",
-  #       "environment": {
-  #         "CARGO_REGISTRY_TOKEN": {
-  #           "from_secret": registry_secret
-  #         },
-  #       },
-  #       "commands": [
-  #         "source ./.envvars",
-  #         '(cd %s && cargo add %s@$${VERSION} --registry %s)' % (workspace_package, workspace_package_dep, registry_name),
-  #       ]
-  #     })
 
   if (not is_none(workspace_package)):
     update_script = """
@@ -396,7 +387,7 @@ with open("Cargo.toml", "w", encoding="utf-8") as f:
         "source ./.envvars",
         "pip3 install --break-system-packages tomlkit",
         "echo '%s' > /tmp/update_script.py" % update_script,
-        "python3 /tmp/update_script.py $${VERSION}",
+        "python3 /tmp/update_script.py $${PACKAGE_VERSION}",
         "cat Cargo.toml",
       ]
     })
@@ -436,9 +427,13 @@ with open("Cargo.toml", "w", encoding="utf-8") as f:
   # steps.append(fetch_step)
 
   if is_none(workspace_package):
+    # regular package
+    #check_exist = "cargo add --registry ??? --dry-run %s@=$${PACKAGE_VERSION}" % workspace_package
     test_cmd = "cargo test"
     publish_cmd = 'cargo publish --allow-dirty --locked'
   else:
+    # workspace package
+    #check_exist = "cargo add --registry ??? --package %s --dry-run %s@=$${PACKAGE_VERSION}" % (workspace_package, workspace_package)
     test_cmd = 'cargo test --package "%s"' % workspace_package
     publish_cmd = 'cargo publish --package "%s" --allow-dirty --locked' % workspace_package
   # if not is_none(registry_name):
