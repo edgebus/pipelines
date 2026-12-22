@@ -701,7 +701,10 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
           if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?hotfix-[0-9]+\\\\.[0-9]+$'; then
             exit 0
           fi
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?issue-[0-9]+(-[a-z0-9]+)*$'; then
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?issue-[0-9]+(?:-[a-z0-9]+)*$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?feature-[a-z0-9]+(?:-[a-z0-9]+)*$'; then
             exit 0
           fi
           echo "Wrong branch name '$${THIS__COMMIT__BRANCH}'. To use this workflow your branch should follow naming convention described in https://gist.github.com/theanurin/4cdacd608d5a4f1ef9521225aa1a8b28" >&2
