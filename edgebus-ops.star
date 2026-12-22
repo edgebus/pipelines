@@ -661,7 +661,7 @@ def stage_factory__deploy__github_pages__image(stage_cfg, repo_ctx, build_ctx):
 
   return pipeline_stage
 
-def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx, build_docker_image_stage):
+def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx, build_docker_image_stage, trigger):
   stage_configuration = "snapshot" if "configuration" not in stage_cfg else stage_cfg["configuration"]
 
   trigger_ref = []
@@ -761,7 +761,7 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       # Pull image (to ensure image pullable)
       "docker pull --quiet \"$${THIS_DOCKER_REGISTRY_PATH}:$${THIS__IMAGE_TAG__VERSION}.$${THIS__COMMIT__REF}\"",
       # Remove image (to cleanup space)
-      "docker image rm --no-prune \"$${THIS_DOCKER_REGISTRY_PATH}:$${THIS__IMAGE_TAG__VERSION}.$${THIS__COMMIT__REF}\"",
+      #"docker image rm --no-prune \"$${THIS_DOCKER_REGISTRY_PATH}:$${THIS__IMAGE_TAG__VERSION}.$${THIS__COMMIT__REF}\"",
     ]
   })
   # (Default: false) Prune services that are no longer referenced
@@ -801,63 +801,21 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       """
     ]
   })
-  # steps.append()
 
-  tmp = {
-    # "steps": [
-    #   {
-    #     "name": "notify-success-slack",
-    #     "environment":{
-    #       "PLUGIN_WEBHOOK":{
-    #       "from_secret": "SLACK_WEBHOOK"
-    #       }
-    #     },
-    #     "commands": [
-    #       "source ./.envvars",
-    #       """
-    #       PLUGIN_CUSTOM_BLOCK=$$(
-    #         cat .drone/sandbox-continuous-delivery.success-notification-template.json \\\\
-    #           | sed "s~REPO_NAME~$${DRONE_REPO_NAME}~g" \\\\
-    #           | sed "s~CHECKOUT_FRONTEND_URL~https://$${THIS_DOMAIN_PREFIX_CHECKOUT}.$${THIS_DOMAIN_SANDBOX_ROOT_1}~g" \\\\
-    #           | sed "s~PGADMIN_URL~https://pgadmin-$${THIS_ISSUE_ID_SHORT}.$${THIS_DOMAIN_SANDBOX_ROOT_1}/browser/~g" \\\\
-    #           | sed "s~REDIS_URL~https://redis-commander-$${THIS_ISSUE_ID_SHORT}.$${THIS_DOMAIN_SANDBOX_ROOT_1}/~g" \\\\
-    #           | sed "s~WIREMOCK_URL~https://wiremock-$${THIS_ISSUE_ID_SHORT}.$${THIS_DOMAIN_SANDBOX_ROOT_1}/~g" \\\\
-    #       )
-    #       """,
-    #       """
-    #       docker run --rm --interactive \\\\
-    #         --env PLUGIN_CHANNEL="$${THIS_NOTIFICATION_SLACK_CHANNEL}" \\\\
-    #         --env PLUGIN_CUSTOM_BLOCK="$${PLUGIN_CUSTOM_BLOCK}" \\\\
-    #         --env PLUGIN_USERNAME="Drone CI" \\\\
-    #         --env PLUGIN_ICON_URL="https://miro.medium.com/v2/resize:fit:256/0*AqO_2lNemh_Fl9Gm.png" \\\\
-    #         --env PLUGIN_WEBHOOK="$${PLUGIN_WEBHOOK}" \\\\
-    #         --env DRONE_REPO_OWNER="$${DRONE_REPO_OWNER}" \\\\
-    #         --env DRONE_REPO_NAME="$${DRONE_REPO_NAME}" \\\\
-    #         --env DRONE_COMMIT_SHA="$${DRONE_COMMIT_SHA}" \\\\
-    #         --env DRONE_COMMIT_BRANCH="$${DRONE_COMMIT_BRANCH}" \\\\
-    #         --env DRONE_COMMIT_AUTHOR="$${DRONE_COMMIT_AUTHOR}" \\\\
-    #         --env DRONE_COMMIT_AUTHOR_EMAIL="$${DRONE_COMMIT_AUTHOR_EMAIL}" \\\\
-    #         --env DRONE_COMMIT_AUTHOR_AVATAR="$${DRONE_COMMIT_AUTHOR_AVATAR}" \\\\
-    #         --env DRONE_COMMIT_AUTHOR_NAME="$${DRONE_COMMIT_AUTHOR_NAME}" \\\\
-    #         --env DRONE_BUILD_NUMBER="$${DRONE_BUILD_NUMBER}" \\\\
-    #         --env DRONE_BUILD_STATUS="$${DRONE_BUILD_STATUS}" \\\\
-    #         --env DRONE_BUILD_LINK="$${DRONE_BUILD_LINK}" \\\\
-    #         --env DRONE_TAG="$${DRONE_TAG}" \\\\
-    #         plugins/slack@sha256:dcc6e41ba1c052129631942815b352cdaef5a069a87ad232ff2c1962293b0067
-    #       """
-    #     ],
-    #       "when":{
-    #         "status":[
-    #         "success"
-    #         ]
-    #       },
-    #   },
-    # ],
-  }
+  stage_name = stage_cfg["name"] if "name" in stage_cfg else stage_cfg["kind"]
+  pipeline_name = "%s-on-build" % stage_name if is_none(trigger) else "%s-on-promote" % stage_name
+
+  if is_none(trigger):
+    trigger = {
+      "ref": trigger_ref,
+      "event": {
+        "include":[ "custom", "push", "pull_request", "tag" ]
+      }
+    }
 
   pipeline_stage = {
     "kind": "pipeline",
-    "name": stage_cfg["name"] if "name" in stage_cfg else stage_cfg["kind"],
+    "name": pipeline_name,
     "type": "exec",
     "platform":{
       "os": "linux",
@@ -868,12 +826,7 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
       "deployer.type": "docker-swarm-manager",
       "deployer.cluster": "development"
     },
-    "trigger": {
-      "ref": trigger_ref,
-      "event": {
-        "include":[ "custom", "push", "pull_request", "tag" ]
-      }
-    },
+    "trigger": trigger,
     "steps": steps,
   }
 
@@ -886,16 +839,25 @@ def main(ctx):
 
   for stage_cfg in ctx.input.stages:
     if stage_cfg["kind"] == "build.cargo.package":
-      pipeline_stage = stage_factory__build__cargo__package(stage_cfg, ctx.repo, ctx.build, stages_cfg = ctx.input.stages)
+      pipeline_stages.append(stage_factory__build__cargo__package(stage_cfg, ctx.repo, ctx.build, stages_cfg = ctx.input.stages))
     elif stage_cfg["kind"] == "build.docker-host.image":
-      pipeline_stage = stage_factory__build__docker_host__image(stage_cfg, ctx.repo, ctx.build)
+      pipeline_stages.append(stage_factory__build__docker_host__image(stage_cfg, ctx.repo, ctx.build))
     elif stage_cfg["kind"] == "deploy.github-pages.image":
-      pipeline_stage = stage_factory__deploy__github_pages__image(stage_cfg, ctx.repo, ctx.build)
+      pipeline_stages.append(stage_factory__deploy__github_pages__image(stage_cfg, ctx.repo, ctx.build))
     elif stage_cfg["kind"] == "deploy.docker-swarm.sandbox":
       build_docker_image_stage = find_item_by_name(pipeline_stages, stage_cfg["build_image_stage"])
-      pipeline_stage = stage_factory__deploy__docker_swarm__sandbox(stage_cfg, ctx.repo, ctx.build, build_docker_image_stage)
+      pipeline_stages.append(stage_factory__deploy__docker_swarm__sandbox(stage_cfg, ctx.repo, ctx.build, build_docker_image_stage, None))
+      pipeline_stages.append(stage_factory__deploy__docker_swarm__sandbox(stage_cfg, ctx.repo, ctx.build, build_docker_image_stage, {
+        "event": [
+            "promote",
+          ],
+          "target": [
+            "sandbox"
+          ]
+        }
+      ))
     else:
-      pipeline_stage.update({
+      pipeline_stages.append({
         "kind": "pipeline",
         "name": stage_cfg["name"],
         "type": "docker",
@@ -911,9 +873,14 @@ def main(ctx):
           }
         ]
       })
-    steps = pipeline_stage["steps"]
-    if "notify" in stage_cfg:
+
+  for pipeline_stage in pipeline_stages:
+    stage_name = pipeline_stage["name"]
+    matched_stages = [s for s in ctx.input.stages if s.get("name") == stage_name]
+    stage_cfg = matched_stages[0] if matched_stages else None
+    if not is_none(stage_cfg) and "notify" in stage_cfg:
       stage_notify_cfg = stage_cfg["notify"]
+      steps = pipeline_stage["steps"]
       failure_when_condition = {
         "when": {
           "status": [
@@ -932,8 +899,6 @@ def main(ctx):
             step_factory__notify_slack(stage_cfg, ctx.repo, ctx.build, use_container=False, notify_cfg=notify_slack_cfg, notify_status_cfg=notify_status_cfg, name_suffix="failure"), 
             failure_when_condition
           ))
-
-    pipeline_stages.append(pipeline_stage)
 
   return pipeline_stages
 
