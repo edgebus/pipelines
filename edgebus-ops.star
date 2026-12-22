@@ -263,6 +263,44 @@ def step_factory__map_ci_variables(stage_configuration, *, use_container):
     step["image"] = "alpine:3.22"
   return step
 
+def step_factory__validate_branch_name(*, use_container):
+  step = {
+    "name": "validate-branch-name",
+    "commands":[
+      "source ./.envvars",
+      """
+        if [ -n "$${THIS__COMMIT__TAG}" ]; then
+          echo "This workflow may be used on work branches ONLY (but run on tag). To use this workflow your branch should follow naming convention described in https://gist.github.com/theanurin/4cdacd608d5a4f1ef9521225aa1a8b28" >&2
+          exit 1
+        else
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?main$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?master$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?dev$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?hotfix-[0-9]+\\\\.[0-9]+$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?issue-[0-9]+(-[a-z0-9]+)*$'; then
+            exit 0
+          fi
+          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?feature-[a-z0-9]+(-[a-z0-9]+)*$'; then
+            exit 0
+          fi
+          echo "Wrong branch name '$${THIS__COMMIT__BRANCH}'. To use this workflow your branch should follow naming convention described in https://gist.github.com/theanurin/4cdacd608d5a4f1ef9521225aa1a8b28" >&2
+          exit 1
+        fi
+      """
+    ]
+  }
+  if use_container:
+    step["image"] = "alpine:3.22"
+  return step
+
 def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stages_cfg):
   stage_configuration = "snapshot" if "configuration" not in stage_cfg else stage_cfg["configuration"]
   workspace_package = None if "workspace-package" not in stage_cfg else stage_cfg["workspace-package"]
@@ -324,6 +362,7 @@ def stage_factory__build__cargo__package(stage_cfg, repo_ctx, build_ctx, *, stag
 
 
   steps.append(step_factory__map_ci_variables(stage_configuration, use_container=True))
+  steps.append(step_factory__validate_branch_name(use_container=True))
 
   if (not is_none(workspace_package)):
     steps.append({
@@ -517,6 +556,7 @@ def stage_factory__build__docker_host__image(stage_cfg, repo_ctx, build_ctx):
   steps.append(step_factory__welcome(use_container=False))
   steps.append(step_factory__setup_docker_registry(stage_cfg, repo_ctx, build_ctx))
   steps.append(step_factory__map_ci_variables(stage_configuration, use_container=False))
+  steps.append(step_factory__validate_branch_name(use_container=False))
   steps.append({
     "name": "define_docker_image_tag_variables",
     "commands": [
@@ -679,37 +719,8 @@ def stage_factory__deploy__docker_swarm__sandbox(stage_cfg, repo_ctx, build_ctx,
   steps.append(step_factory__welcome(use_container=False))
   steps.append(step_setup_docker_registry)
   steps.append(step_factory__map_ci_variables(stage_configuration, use_container=False))
+  steps.append(step_factory__validate_branch_name(use_container=False))
   steps.append(step_define_docker_image_tag_variables)
-  steps.append({
-    "name": "validate-branch-name",
-    "commands":[
-      "source ./.envvars",
-      """
-        if [ -n "$${THIS__COMMIT__TAG}" ]; then
-          echo "This workflow may be used on work branches ONLY (but run on tag). To use this workflow your branch should follow naming convention described in https://gist.github.com/theanurin/4cdacd608d5a4f1ef9521225aa1a8b28" >&2
-          exit 1
-        else
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?main$'; then
-            exit 0
-          fi
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?master$'; then
-            exit 0
-          fi
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?dev$'; then
-            exit 0
-          fi
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?hotfix-[0-9]+\\\\.[0-9]+$'; then
-            exit 0
-          fi
-          if echo "$${THIS__COMMIT__BRANCH}" | grep -Eq '#?issue-[0-9]+(-[a-z0-9]+)*$'; then
-            exit 0
-          fi
-          echo "Wrong branch name '$${THIS__COMMIT__BRANCH}'. To use this workflow your branch should follow naming convention described in https://gist.github.com/theanurin/4cdacd608d5a4f1ef9521225aa1a8b28" >&2
-          exit 1
-        fi
-      """
-    ]
-  })
   # default to "org+repo": <ORG>-<REPO>-sandbox-<branch/issue>
   docker_swarm_stack_name_resolver='THIS_DOCKER_SWARM_STACK_NAME="$${DRONE_REPO_NAMESPACE}-$${DRONE_REPO_NAME}-sandbox-$${THIS_ISSUE_ID_SHORT}"'
   if "stack_name_strategy" in stage_cfg:
